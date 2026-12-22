@@ -16,4 +16,6 @@ Authrouter.post("/logout", authController.logout);
 
 Authrouter.post("/logout-all", authController.logoutAll);
 
+Authrouter.post("/verify-email-otp", authController.verifyEmailOtp);
+
 export default Authrouter;

@@ -4,6 +4,10 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import config from "../config/config.js";
 import { sessionModel } from "../models/session.model.js";
+import { sendEmail } from "../services/email.service.js";
+import { OptModel } from "../models/opt.model.js";
+import { generateOtp, getOtpHtml } from "../utils/util.js";
+
 
 const register = async (req, res) => {
    const { userName, email, password } = req.body;
@@ -36,6 +40,21 @@ const register = async (req, res) => {
       email,
       password: hashedPassword,
    });
+
+   const otp = generateOtp();
+   const html = getOtpHtml(otp);
+   // const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
+   const otpHash = crypto.createHash("sha256").update(String(otp)).digest("hex"); 
+
+   await OptModel.create({
+      email: user.email,
+      user: user._id,
+      otpHash,
+   });
+
+   await sendEmail(user.email, "Verify your email", `Your OTP is ${otp}`, html);
+
+   /*
    const refreshToken = jwt.sign(
       {
          id: user._id,
@@ -72,15 +91,16 @@ const register = async (req, res) => {
       sameSite: "strict",
       maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
    });
-
+*/
    res.status(201).json({
       message: "User registered successfully",
       user: {
          id: user._id,
          userName: user.userName,
          email: user.email,
+         verified: user.verified,
       },
-      accessToken,
+      // accessToken,
    });
 };
 
@@ -194,6 +214,13 @@ const login = async (req, res) => {
       });
    }
 
+
+   if (!user.verified) {
+      return res.status(401).json({
+         message: "Please verify your email before logging in",
+      });
+   }
+
    const hashedPassword = crypto.createHash("sha256").update(password).digest("hex");
 
    if (hashedPassword !== user.password) {
@@ -302,4 +329,44 @@ const logoutAll = async (req, res) => {
 
 }
 
-export { register, getMe, refreshToken,logout, logoutAll,login };
+
+const verifyEmailOtp = async (req, res) => {
+   const { email, otp } = req.body;
+   
+   if (!email || !otp) {
+      return res.status(400).json({
+         message: "Email and OTP are required",
+      });
+   }
+
+   const otpHash = crypto.createHash("sha256").update(otp).digest("hex");  
+   
+   const otpRecord = await OptModel.findOne({ email, otpHash });
+
+   if (!otpRecord) {
+      return res.status(400).json({
+         message: "Invalid OTP",
+      });
+   }
+   
+   const user = await User.findByIdAndUpdate(otpRecord.user, { verified: true }, { new: true });
+
+   user.verified = true;
+   await user.save();
+
+   await OptModel.deleteMany({ email, user: otpRecord.user  }); // delete all OTP records for this user after successful verification
+
+   res.status(200).json({
+      message: "Email verified successfully",
+      user: {
+         id: user._id,
+         userName: user.userName,
+         email: user.email,
+         verified: user.verified,
+      },
+   });
+}
+
+
+
+export { register, getMe, refreshToken,logout, logoutAll,login, verifyEmailOtp };
